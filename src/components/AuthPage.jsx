@@ -1,21 +1,11 @@
 import React, { useState } from "react";
-import { useNavigate } from "react-router-dom";
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   signInWithPopup,
 } from "firebase/auth";
-import {
-  doc,
-  setDoc,
-  getDoc,
-  collection,
-  query,
-  where,
-  getDocs,
-} from "firebase/firestore";
-import { auth, db, googleProvider } from "../firebase";
-import UsernameSetup from "./UsernameSetup";
+import { auth, googleProvider } from "../firebase";
+import { authErrorMessage, sanitizeUsername } from "../lib/account";
 
 /* ─── Rate-limit helper (client-side guard) ─────────────────────── */
 const attempts = {};
@@ -28,10 +18,11 @@ function isRateLimited(key, maxAttempts = 5, windowMs = 60_000) {
   return false;
 }
 
-/* ─── Input sanitiser ───────────────────────────────────────────── */
-const sanitizeUsername = (v) => v.replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24);
-
-export default function AuthPage() {
+/*
+ * App listens for the sign-in, loads the profile and leaves this page, so the
+ * handlers below keep the loading state on success.
+ */
+export default function AuthPage({ onUsernameChosen }) {
   const [tab, setTab] = useState("login"); // "login" | "signup"
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -39,21 +30,6 @@ export default function AuthPage() {
   const [showPass, setShowPass] = useState(false);
   const [error, setError] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [googleNeedsUsername, setGoogleNeedsUsername] = useState(false);
-
-  const navigate = useNavigate();
-
-  /* ── Friendly error messages ── */
-  const friendly = (code) =>
-    ({
-      "auth/user-not-found": "No account found with that email.",
-      "auth/wrong-password": "Incorrect password.",
-      "auth/email-already-in-use": "An account with this email already exists.",
-      "auth/weak-password": "Password must be at least 6 characters.",
-      "auth/invalid-email": "Please enter a valid email address.",
-      "auth/too-many-requests": "Too many attempts. Please wait and try again.",
-      "auth/popup-closed-by-user": "Sign-in popup was closed. Try again.",
-    }[code] || "Something went wrong. Please try again.");
 
   /* ── Email login ── */
   const handleLogin = async (e) => {
@@ -66,10 +42,8 @@ export default function AuthPage() {
     setIsLoading(true);
     try {
       await signInWithEmailAndPassword(auth, email.trim(), password);
-      navigate("/dashboard");
     } catch (err) {
-      setError(friendly(err.code));
-    } finally {
+      setError(authErrorMessage(err.code));
       setIsLoading(false);
     }
   };
@@ -85,26 +59,11 @@ export default function AuthPage() {
     setError(null);
     setIsLoading(true);
     try {
-      // Username uniqueness check
-      const q = query(collection(db, "users"), where("username", "==", clean));
-      const snap = await getDocs(q);
-      if (!snap.empty) {
-        setError("That username is taken. Please choose another.");
-        setIsLoading(false);
-        return;
-      }
-
-      const { user } = await createUserWithEmailAndPassword(auth, email.trim(), password);
-      await setDoc(doc(db, "users", user.uid), {
-        uid: user.uid,
-        username: clean,
-        email: user.email,
-        createdAt: new Date(),
-      });
-      navigate("/dashboard");
+      onUsernameChosen(clean);
+      await createUserWithEmailAndPassword(auth, email.trim(), password);
     } catch (err) {
-      setError(friendly(err.code));
-    } finally {
+      onUsernameChosen(null);
+      setError(authErrorMessage(err.code));
       setIsLoading(false);
     }
   };
@@ -114,23 +73,12 @@ export default function AuthPage() {
     setError(null);
     setIsLoading(true);
     try {
-      const { user } = await signInWithPopup(auth, googleProvider);
-      // Check if user doc exists (returning user)
-      const userDoc = await getDoc(doc(db, "users", user.uid));
-      if (userDoc.exists()) {
-        navigate("/dashboard");
-      } else {
-        // New Google user — needs username
-        setGoogleNeedsUsername(true);
-      }
+      await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setError(friendly(err.code));
-    } finally {
+      setError(authErrorMessage(err.code));
       setIsLoading(false);
     }
   };
-
-  const handleUsernameComplete = () => navigate("/dashboard");
 
   const switchTab = (t) => {
     setTab(t);
@@ -142,8 +90,6 @@ export default function AuthPage() {
 
   return (
     <>
-      {googleNeedsUsername && <UsernameSetup onComplete={handleUsernameComplete} />}
-
       <div className="auth-root">
         {/* Left panel — branding */}
         <aside className="auth-brand">

@@ -1,8 +1,174 @@
-import { render, screen } from '@testing-library/react';
-import App from './App';
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import {
+  createUserWithEmailAndPassword, deleteUser, onAuthStateChanged,
+  reauthenticateWithCredential, signInWithEmailAndPassword,
+} from "firebase/auth";
+import { deleteDoc, getDoc, getDocs, onSnapshot, setDoc } from "firebase/firestore";
+import { auth } from "./firebase";
+import App from "./App";
 
-test('renders learn react link', () => {
-  render(<App />);
-  const linkElement = screen.getByText(/learn react/i);
-  expect(linkElement).toBeInTheDocument();
+jest.mock("./firebase", () => ({ auth: { currentUser: null }, db: {}, googleProvider: {} }));
+jest.mock("firebase/auth", () => ({
+  createUserWithEmailAndPassword: jest.fn(),
+  deleteUser: jest.fn(),
+  EmailAuthProvider: { credential: () => ({}) },
+  GoogleAuthProvider: class {},
+  onAuthStateChanged: jest.fn(),
+  reauthenticateWithCredential: jest.fn(),
+  reauthenticateWithPopup: jest.fn(),
+  signInWithEmailAndPassword: jest.fn(),
+  signInWithPopup: jest.fn(),
+  signOut: jest.fn(),
+  updatePassword: jest.fn(),
+}));
+jest.mock("firebase/firestore", () => ({
+  addDoc: jest.fn(),
+  collection: (db, name) => name,
+  deleteDoc: jest.fn(),
+  doc: (db, ...path) => path.join("/"),
+  getDoc: jest.fn(),
+  getDocs: jest.fn(),
+  onSnapshot: jest.fn(),
+  query: (...parts) => parts,
+  setDoc: jest.fn(),
+  Timestamp: { now: jest.fn(), fromDate: (d) => d },
+  where: (...parts) => parts,
+  writeBatch: jest.fn(),
+}));
+
+const ada = { uid: "u1", email: "ada@example.com", providerData: [{ providerId: "password" }] };
+const DAY = 24 * 60 * 60 * 1000;
+const snapshot = (data) => ({ exists: () => Boolean(data), id: "c1", data: () => data });
+const capsule = (openDate) => ({
+  creatorId: "u1", title: "Summer", message: "secret words", openDate, createdAt: new Date(),
+  mediaUrls: ["https://res.cloudinary.com/demo/image/upload/v1/a.jpg"],
+});
+
+let documents;
+let changeUser;
+
+beforeEach(() => {
+  jest.spyOn(console, "error").mockImplementation(() => {});
+  documents = {};
+  auth.currentUser = null;
+  onAuthStateChanged.mockImplementation((_, listener) => {
+    changeUser = async (user) => { auth.currentUser = user; await listener(user); };
+    return () => {};
+  });
+  getDoc.mockImplementation(async (path) => snapshot(documents[path]));
+  getDocs.mockResolvedValue({ empty: true, docs: [] });
+  onSnapshot.mockImplementation((_, next) => { next({ docs: [] }); return () => {}; });
+});
+
+async function open(path, user = null) {
+  render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>);
+  await act(() => changeUser(user));
+}
+
+function signIn() {
+  documents["users/u1"] = { username: "ada" };
+  return ada;
+}
+
+async function signUp() {
+  await open("/auth");
+  createUserWithEmailAndPassword.mockImplementation(async () => { await changeUser(ada); });
+  userEvent.click(screen.getAllByRole("button", { name: "Create Account" })[0]);
+  userEvent.type(screen.getByLabelText("Username"), "ada");
+  userEvent.type(screen.getByLabelText("Email"), "ada@example.com");
+  userEvent.type(screen.getByLabelText("Password"), "secret1");
+  userEvent.click(screen.getAllByRole("button", { name: "Create Account" })[1]);
+}
+
+describe("sealed capsules", () => {
+  test("don't open early from a direct link", async () => {
+    documents["capsules/c1"] = capsule(new Date(Date.now() + DAY));
+    await open("/capsule/c1", signIn());
+    expect(await screen.findByText(/still sealed/)).toBeInTheDocument();
+    expect(screen.queryByText("secret words")).not.toBeInTheDocument();
+  });
+
+  test("open once the date has passed", async () => {
+    documents["capsules/c1"] = capsule(new Date(Date.now() - DAY));
+    await open("/capsule/c1", signIn());
+    expect(await screen.findByText("secret words")).toBeInTheDocument();
+  });
+
+  test("show no previews on the dashboard", async () => {
+    onSnapshot.mockImplementation((_, next) => {
+      next({ docs: [{ id: "c1", data: () => capsule(new Date(Date.now() + DAY)) }] });
+      return () => {};
+    });
+    await open("/dashboard", signIn());
+    expect(await screen.findByText("Summer")).toBeInTheDocument();
+    expect(screen.queryByRole("presentation")).not.toBeInTheDocument(); // images without alt text
+  });
+});
+
+describe("signing in", () => {
+  test("a shared link leads to the capsule after sign-in", async () => {
+    documents["capsules/c1"] = capsule(new Date(Date.now() - DAY));
+    await open("/capsule/c1");
+    expect(screen.getByLabelText("Email")).toBeInTheDocument();
+    await act(() => changeUser(signIn()));
+    expect(await screen.findByText("secret words")).toBeInTheDocument();
+  });
+
+  test("a wrong password gets a clear message", async () => {
+    signInWithEmailAndPassword.mockRejectedValue({ code: "auth/invalid-credential" });
+    await open("/auth");
+    userEvent.click(screen.getAllByRole("button", { name: "Sign In" })[1]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Incorrect email or password.");
+  });
+
+  test("sign-up saves the username only once the account exists", async () => {
+    getDocs.mockImplementation(async () => {
+      expect(auth.currentUser).toBe(ada);
+      return { docs: [] };
+    });
+    await signUp();
+    await waitFor(() => expect(setDoc).toHaveBeenCalledWith("users/u1", expect.objectContaining({ username: "ada" })));
+    expect(await screen.findByText("Your vault is empty")).toBeInTheDocument();
+    expect(screen.queryByText("One last thing")).not.toBeInTheDocument();
+  });
+
+  test("sign-up with a taken username asks for another", async () => {
+    getDocs.mockResolvedValue({ docs: [{ id: "someone-else" }] });
+    await signUp();
+    expect(await screen.findByText("One last thing")).toBeInTheDocument();
+    expect(screen.getByText(/username is taken/)).toBeInTheDocument();
+    expect(setDoc).not.toHaveBeenCalled();
+  });
+
+  test("a new Google user is asked for a username", async () => {
+    await open("/auth");
+    await act(() => changeUser({ ...ada, providerData: [{ providerId: "google.com" }] }));
+    expect(await screen.findByText("One last thing")).toBeInTheDocument();
+  });
+
+  test("a profile that can't be loaded is never replaced", async () => {
+    getDoc.mockRejectedValue(new Error("offline"));
+    await open("/dashboard", ada);
+    expect(await screen.findByText("Your vault is empty")).toBeInTheDocument();
+    expect(screen.queryByText("One last thing")).not.toBeInTheDocument();
+  });
+});
+
+test("the dashboard says so when capsules can't be loaded", async () => {
+  onSnapshot.mockImplementation((_, next, onError) => { onError(new Error("denied")); return () => {}; });
+  await open("/dashboard", signIn());
+  expect(await screen.findByRole("alert")).toHaveTextContent(/couldn't be loaded/);
+});
+
+test("a wrong password on account deletion deletes nothing", async () => {
+  reauthenticateWithCredential.mockRejectedValue({ code: "auth/invalid-credential" });
+  await open("/settings", signIn());
+  userEvent.click(screen.getByRole("button", { name: "Delete My Account" }));
+  userEvent.type(screen.getByPlaceholderText("DELETE"), "DELETE");
+  userEvent.click(screen.getByRole("button", { name: "Confirm Delete Forever" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/Nothing was deleted/);
+  expect(deleteDoc).not.toHaveBeenCalled();
+  expect(deleteUser).not.toHaveBeenCalled();
 });

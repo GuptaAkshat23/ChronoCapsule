@@ -2,21 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { auth, db } from '../firebase';
 import { doc, getDoc } from 'firebase/firestore';
-
-const getMediaType = (url) => {
-    const extension = url.split('.').pop().split('?')[0].toLowerCase();
-    if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg'].includes(extension)) {
-        return 'image';
-    }
-    if (['mp4', 'webm', 'ogg'].includes(extension)) {
-        return 'video';
-    }
-    if (extension === 'pdf') {
-        return 'pdf';
-    }
-    return 'unknown';
-};
-
+import { isUnlocked, toDate } from '../lib/capsules';
+import { getDisplayUrl, getMediaType } from '../lib/media';
+import MediaThumb from './MediaThumb';
 
 function CapsuleView() {
   const { capsuleId } = useParams();
@@ -55,6 +43,7 @@ function CapsuleView() {
   useEffect(() => {
     const fetchCapsule = async () => {
       setIsLoading(true);
+      setCapsule(null);
       try {
         const docRef = doc(db, 'capsules', capsuleId);
         const docSnap = await getDoc(docRef);
@@ -85,7 +74,7 @@ function CapsuleView() {
   if (!capsule) {
     return (
         <div className="min-h-screen flex flex-col items-center justify-center text-center p-4">
-            <h2 className="text-2xl font-bold text-gray-700 mb-2">Capsule Not Found</h2>
+            <h2 className="text-2xl font-bold text-gray-300 mb-2">Capsule Not Found</h2>
             <p className="text-gray-500 mb-4">This memory might be lost to time, or the link is incorrect.</p>
             <Link to="/dashboard" className="bg-blue-600 text-white font-semibold py-2 px-4 rounded-lg hover:bg-blue-700 transition-colors">
                 Return to Dashboard
@@ -94,6 +83,23 @@ function CapsuleView() {
     );
   }
   
+  if (!isUnlocked(capsule)) {
+    const openDate = toDate(capsule.openDate);
+    return (
+        <div className="min-h-screen flex flex-col items-center justify-center text-center p-4">
+            <h2 className="text-2xl font-bold text-gray-300 mb-2">🔒 This capsule is still sealed</h2>
+            <p className="text-gray-400 mb-4">
+                {openDate
+                  ? `"${capsule.title}" opens on ${openDate.toLocaleDateString()}.`
+                  : `"${capsule.title}" has no opening date.`}
+            </p>
+            <Link to="/dashboard" className="bg-blue-600 text-white font-semibold py-2 px-4 rounded-lg hover:bg-blue-700 transition-colors">
+                Return to Dashboard
+            </Link>
+        </div>
+    );
+  }
+
   const isOwner = currentUser && currentUser.uid === capsule.creatorId;
   const creatorDisplayName = isOwner ? "You" : (capsule.creatorUsername || capsule.creatorEmail);
 
@@ -111,7 +117,7 @@ function CapsuleView() {
       `}</style>
 
       <div className="mb-6">
-        <Link to="/dashboard" className="text-blue-600 hover:underline">
+        <Link to="/dashboard" className="text-blue-400 hover:underline">
           ← Back to Dashboard
         </Link>
       </div>
@@ -120,7 +126,7 @@ function CapsuleView() {
       <div className="bg-white shadow-lg rounded-xl p-8 mb-8">
         <h1 className="text-4xl font-extrabold text-gray-900 tracking-tight mb-2">{capsule.title}</h1>
         <p className="text-md text-gray-500">
-          Created by: <strong className="text-gray-700">{creatorDisplayName}</strong> on {capsule.createdAt.toDate().toLocaleDateString()}
+          Created by: <strong className="text-gray-700">{creatorDisplayName}</strong> on {toDate(capsule.createdAt)?.toLocaleDateString()}
         </p>
       </div>
 
@@ -128,7 +134,7 @@ function CapsuleView() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <div className="lg:col-span-2">
             {}
-            <h2 className="text-2xl font-bold text-gray-800 mb-4">A Message From The Past</h2>
+            <h2 className="text-2xl font-bold text-gray-200 mb-4">A Message From The Past</h2>
             <div className="bg-yellow-50 border-l-4 border-yellow-400 p-6 rounded-r-lg">
                 <p className="text-lg text-gray-700 leading-relaxed whitespace-pre-wrap">
                     {capsule.message}
@@ -155,7 +161,7 @@ function CapsuleView() {
       {}
       {capsule.mediaUrls && capsule.mediaUrls.length > 0 && (
         <div className="mt-12">
-            <h2 className="text-2xl font-bold text-gray-800 mb-6">Saved Memories</h2>
+            <h2 className="text-2xl font-bold text-gray-200 mb-6">Saved Memories</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
                 {capsule.mediaUrls.map((url, index) => (
                 <div 
@@ -163,10 +169,10 @@ function CapsuleView() {
                     onClick={() => openModal(url)}
                     className="group overflow-hidden rounded-lg shadow-md cursor-pointer"
                 >
-                    <img 
-                        src={getMediaType(url) === 'image' ? url : 'https://placehold.co/600x400/e2e8f0/4a5568?text=View+File'}
-                        alt={`Memory ${index + 1}`} 
-                        className="w-full h-64 object-cover transform group-hover:scale-110 transition-transform duration-500 ease-in-out"
+                    <MediaThumb
+                        url={url}
+                        alt={`Memory ${index + 1}`}
+                        className="w-full h-64 object-cover text-5xl bg-gray-100 transform group-hover:scale-110 transition-transform duration-500 ease-in-out"
                     />
                 </div>
                 ))}
@@ -192,15 +198,22 @@ function CapsuleView() {
                 onClick={(e) => e.stopPropagation()}
             >
                 {selectedMedia.type === 'image' && (
-                    <img src={selectedMedia.url} alt="Enlarged view" className="w-full h-full object-contain max-h-[85vh]" />
+                    <img src={getDisplayUrl(selectedMedia.url)} alt="Enlarged view" className="w-full h-full object-contain max-h-[85vh]" />
                 )}
                 {selectedMedia.type === 'video' && (
-                    <video src={selectedMedia.url} controls autoPlay className="w-full h-full object-contain max-h-[85vh]">
+                    <video src={getDisplayUrl(selectedMedia.url)} controls autoPlay className="w-full h-full object-contain max-h-[80vh]">
                         Your browser does not support the video tag.
                     </video>
                 )}
                 {selectedMedia.type === 'pdf' && (
-                    <iframe src={selectedMedia.url} className="w-full h-[85vh]" title="PDF Viewer"></iframe>
+                    <iframe src={selectedMedia.url} className="w-full h-[80vh]" title="PDF Viewer"></iframe>
+                )}
+                {selectedMedia.type !== 'image' && (
+                    <p className="p-2 text-center">
+                        <a href={selectedMedia.url} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">
+                            Open the original file
+                        </a>
+                    </p>
                 )}
             </div>
         </div>
