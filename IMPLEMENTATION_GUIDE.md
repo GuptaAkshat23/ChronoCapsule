@@ -76,13 +76,15 @@ If the project already has users or capsules from before `capsuleContents` and `
 
 ## Step 4b — Server Functions
 
-The functions in `api/` run on Vercel. They delete capsules and accounts together with their Cloudinary files. Add these in **Vercel → Project → Settings → Environment Variables**, and never to a `REACT_APP_` variable, because those are public:
+The functions in `api/` run on Vercel. They delete capsules and accounts together with their Cloudinary files, sign uploads, and find the people a capsule is shared with. Add these in **Vercel → Project → Settings → Environment Variables**, and never to a `REACT_APP_` variable, because those are public:
 
 | Name | Value |
 |---|---|
 | `FIREBASE_SERVICE_ACCOUNT` | The whole content of the key file from Firebase Console → Project Settings → Service accounts |
 | `CLOUDINARY_API_KEY` | From Cloudinary → Settings → API Keys |
 | `CLOUDINARY_API_SECRET` | From the same page |
+
+The app signs every upload, so Cloudinary needs no unsigned upload preset. Set any preset in **Cloudinary → Settings → Upload** to **Signed**, or anyone can upload to your account.
 
 ---
 
@@ -107,7 +109,6 @@ npm start
 
 ## Notes
 
-- **Cloudinary config** in `src/lib/media.js` still uses hardcoded `CLOUD_NAME`/`UPLOAD_PRESET`. 
-  Move these to `.env` as `REACT_APP_CLOUDINARY_CLOUD_NAME` and `REACT_APP_CLOUDINARY_UPLOAD_PRESET` for production.
+- **The Cloudinary cloud name** is set in both `src/lib/media.js` and `api/_lib/cloudinary.js`. Change it in both.
 - The client-side rate limiter resets on page refresh — for production, pair with Firebase App Check.
 - `CapsuleView.jsx` uses the same dark theme via Tailwind classes but doesn't need replacement unless you want full consistency — consider adding inline styles matching the new palette.

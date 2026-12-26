@@ -15,7 +15,9 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow read: if signedIn();
+      // Usernames and emails are private. api/find-people.js looks up the people
+      // a capsule is shared with.
+      allow get: if signedIn() && userId == request.auth.uid;
       // The username must be reserved for this user in the same step.
       allow create: if signedIn()
         && userId == request.auth.uid

@@ -9,7 +9,7 @@ class HttpError extends Error {
   }
 }
 
-/** Wraps an action so that it only runs for a signed-in user. */
+/** Wraps an action so that it only runs for a signed-in user. Sends back what it returns. */
 function forSignedInUser(action) {
   return async (req, res) => {
     try {
@@ -24,8 +24,8 @@ function forSignedInUser(action) {
         throw new HttpError(401, "Please sign in again");
       }
 
-      await action(user, req.body || {});
-      res.status(200).json({ ok: true });
+      const result = await action(user, req.body || {});
+      res.status(200).json({ ok: true, ...result });
     } catch (err) {
       if (!(err instanceof HttpError)) console.error(err);
       res.status(err.status || 500).json({ error: err instanceof HttpError ? err.message : "Something went wrong" });

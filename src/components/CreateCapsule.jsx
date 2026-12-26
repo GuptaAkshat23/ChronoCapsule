@@ -1,17 +1,15 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { auth, db } from "../firebase";
-import {
-  collection, Timestamp,
-  doc, getDoc, query, where, getDocs,
-} from "firebase/firestore";
+import { doc, getDoc, Timestamp } from "firebase/firestore";
+import { findPeople } from "../lib/api";
 import { formatDate, minOpenDate, parseDateInput, parseEmails, yearsFromNow } from "../lib/capsules";
 import { sealCapsule } from "../lib/content";
 import { UploadError, uploadFiles } from "../lib/media";
 import { BigCapsule, Icon } from "./Art";
 
 const YEARS = [1, 5, 10];
-const IN_QUERY_LIMIT = 10; // emails per Firestore "in" query
+const MAX_EMAILS = 100; // the same as in api/find-people.js
 
 export default function CreateCapsule() {
   const [title, setTitle] = useState("");
@@ -46,6 +44,10 @@ export default function CreateCapsule() {
       setError(`Check the email address: ${invalid.join(", ")}`);
       return;
     }
+    if (emails.length > MAX_EMAILS) {
+      setError(`You can share a capsule with up to ${MAX_EMAILS} people.`);
+      return;
+    }
     setError(null);
     setIsLoading(true);
 
@@ -58,12 +60,7 @@ export default function CreateCapsule() {
         : currentUser.email;
 
       /* Look up which collaborators already have an account */
-      const collaboratorsData = [];
-      for (let i = 0; i < emails.length; i += IN_QUERY_LIMIT) {
-        const q = query(collection(db, "users"), where("email", "in", emails.slice(i, i + IN_QUERY_LIMIT)));
-        const snap = await getDocs(q);
-        snap.forEach((d) => collaboratorsData.push({ uid: d.id, email: d.data().email, username: d.data().username }));
-      }
+      const collaboratorsData = await findPeople(emails);
 
       /* Step 2 — upload media */
       setProgress({ step: 2, label: steps[2] });
