@@ -1,0 +1,81 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // A capsule is shared by email address, so the address must be confirmed.
+    function canSee(capsule) {
+      return signedIn() && (
+        capsule.creatorId == request.auth.uid ||
+        (request.auth.token.email_verified == true &&
+          request.auth.token.email in capsule.collaboratorEmails)
+      );
+    }
+
+    match /users/{userId} {
+      allow read: if signedIn();
+      // The username must be reserved for this user in the same step.
+      allow create: if signedIn()
+        && userId == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'username', 'email', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.username.matches('^[a-zA-Z0-9_]{3,24}$')
+        && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.username.lower())).data.uid == request.auth.uid;
+      // Accounts are deleted by api/delete-account.js.
+    }
+
+    // One document per username, in lower case. A document can only be created
+    // once, so two people can't get the same name.
+    match /usernames/{name} {
+      allow get: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid
+        && !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.username.lower() == name;
+    }
+
+    // What people may know about a sealed capsule.
+    match /capsules/{capsuleId} {
+      allow read: if canSee(resource.data);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'creatorId', 'creatorEmail', 'creatorUsername', 'title', 'openDate',
+          'createdAt', 'mediaCount', 'collaboratorEmails', 'collaborators'
+        ])
+        && request.resource.data.creatorId == request.auth.uid
+        && request.resource.data.creatorEmail == request.auth.token.email
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 80
+        && request.resource.data.openDate is timestamp
+        && request.resource.data.openDate > request.time
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.mediaCount is int
+        && request.resource.data.collaboratorEmails is list
+        && request.resource.data.collaborators is list
+        && existsAfter(/databases/$(database)/documents/capsuleContents/$(capsuleId));
+      // Never updated, so the date can't be moved. Deleted by api/delete-capsule.js.
+    }
+
+    // The message and files. Nobody can read them before the opening date,
+    // not even the person who sealed the capsule.
+    match /capsuleContents/{capsuleId} {
+      function capsule() {
+        return get(/databases/$(database)/documents/capsules/$(capsuleId)).data;
+      }
+      allow get: if signedIn() && capsule().openDate <= request.time && canSee(capsule());
+      allow create: if signedIn()
+        && !exists(/databases/$(database)/documents/capsules/$(capsuleId))
+        && getAfter(/databases/$(database)/documents/capsules/$(capsuleId)).data.creatorId == request.auth.uid
+        && request.resource.data.keys().hasOnly(['message', 'mediaUrls', 'mediaIds'])
+        && request.resource.data.message is string
+        && request.resource.data.message.size() > 0
+        && request.resource.data.mediaUrls is list
+        && request.resource.data.mediaIds is list;
+    }
+  }
+}

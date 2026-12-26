@@ -45,3 +45,30 @@ export function parseEmails(text, ownEmail) {
     invalid: unique.filter((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)),
   };
 }
+
+/** Calendar days from today until the capsule opens, or null without a date. */
+export function daysUntilOpen(capsule, now = new Date()) {
+  const openDate = toDate(capsule?.openDate);
+  if (!openDate) return null;
+  const midnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  // Rounded, because a day is 23 or 25 hours long when the clocks change.
+  return Math.max(0, Math.round((midnight(openDate) - midnight(now)) / 86_400_000));
+}
+
+/** How much of the wait is over, from 0 to 1. */
+export function waitProgress(capsule, now = new Date()) {
+  const start = toDate(capsule?.createdAt);
+  const end = toDate(capsule?.openDate);
+  if (!start || !end) return 0;
+  if (end <= start) return 1;
+  return Math.min(1, Math.max(0, (now - start) / (end - start)));
+}
+
+/** Today's date a number of years from now, as a date input value. */
+export function yearsFromNow(years, now = new Date()) {
+  return toDateInputValue(new Date(now.getFullYear() + years, now.getMonth(), now.getDate()));
+}
+
+export function formatDate(value) {
+  return toDate(value)?.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) || "";
+}
