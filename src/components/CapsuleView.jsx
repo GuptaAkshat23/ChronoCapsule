@@ -1,55 +1,79 @@
-import React, { useState, useEffect } from 'react';
-import { useParams, Link } from 'react-router-dom';
-import { auth, db } from '../firebase';
-import { doc, getDoc } from 'firebase/firestore';
-import { isUnlocked, toDate } from '../lib/capsules';
-import { getDisplayUrl, getMediaType } from '../lib/media';
-import MediaThumb from './MediaThumb';
+import React, { useState, useEffect } from "react";
+import { useParams, Link } from "react-router-dom";
+import { auth, db } from "../firebase";
+import { doc, getDoc } from "firebase/firestore";
+import { daysUntilOpen, formatDate, isUnlocked, toDate } from "../lib/capsules";
+import { getDisplayUrl, getMediaType } from "../lib/media";
+import { markOpened } from "../lib/opened";
+import { BigCapsule, Icon } from "./Art";
+import MediaThumb from "./MediaThumb";
+import Modal from "./Modal";
 
-function CapsuleView() {
+function MediaViewer({ urls, index, onChange, onClose }) {
+  const url = urls[index];
+  const type = getMediaType(url);
+  const hasPrevious = index > 0;
+  const hasNext = index < urls.length - 1;
+
+  useEffect(() => {
+    const handleKey = (e) => {
+      if (e.target.tagName === "VIDEO") return; // arrows skip through the video
+      if (e.key === "ArrowLeft" && hasPrevious) onChange(index - 1);
+      if (e.key === "ArrowRight" && hasNext) onChange(index + 1);
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [index, hasPrevious, hasNext, onChange]);
+
+  return (
+    <Modal label={`Memory ${index + 1} of ${urls.length}`} className="viewer" onClose={onClose}>
+      <div className="viewer-bar">
+        <button className="icon-btn" onClick={() => onChange(index - 1)} disabled={!hasPrevious} aria-label="Previous"><Icon name="back" /></button>
+        <span>{index + 1} of {urls.length}</span>
+        <button className="icon-btn" onClick={() => onChange(index + 1)} disabled={!hasNext} aria-label="Next"><Icon name="next" /></button>
+        <a href={url} target="_blank" rel="noreferrer">Open original</a>
+        <button className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" /></button>
+      </div>
+      {type === "image" && <img src={getDisplayUrl(url)} alt={`Memory ${index + 1}`} />}
+      {type === "video" && <video key={url} src={getDisplayUrl(url)} controls autoPlay />}
+      {type === "pdf" && <iframe src={url} title="PDF" />}
+      {type === "unknown" && <p>This file can't be shown here. Use "Open original" to see it.</p>}
+    </Modal>
+  );
+}
+
+function Message({ title, children }) {
+  return (
+    <main className="hero">
+      <div className="hero-text">
+        <h1>{title}</h1>
+        <p>{children}</p>
+        <Link to="/dashboard" className="btn btn-dark btn-big">Back to your capsules</Link>
+      </div>
+      <BigCapsule />
+    </main>
+  );
+}
+
+export default function CapsuleView() {
   const { capsuleId } = useParams();
   const [capsule, setCapsule] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [viewing, setViewing] = useState(null); // index of the enlarged file
   const currentUser = auth.currentUser;
-
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [selectedMedia, setSelectedMedia] = useState(null);
-
-  const openModal = (url) => {
-    setSelectedMedia({ url, type: getMediaType(url) });
-    setIsModalOpen(true);
-  };
-
-  const closeModal = () => {
-    setIsModalOpen(false);
-    setSelectedMedia(null);
-  };
-
-  useEffect(() => {
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        closeModal();
-      }
-    };
-    if (isModalOpen) {
-      window.addEventListener('keydown', handleKeyDown);
-    }
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isModalOpen]);
-
 
   useEffect(() => {
     const fetchCapsule = async () => {
       setIsLoading(true);
       setCapsule(null);
       try {
-        const docRef = doc(db, 'capsules', capsuleId);
+        const docRef = doc(db, "capsules", capsuleId);
         const docSnap = await getDoc(docRef);
 
         if (docSnap.exists()) {
-          setCapsule({ id: docSnap.id, ...docSnap.data() });
+          const found = { id: docSnap.id, ...docSnap.data() };
+          setCapsule(found);
+          if (isUnlocked(found)) markOpened(found.id);
         } else {
           console.log("No such document!");
         }
@@ -64,162 +88,67 @@ function CapsuleView() {
   }, [capsuleId]);
 
   if (isLoading) {
-    return (
-        <div className="min-h-screen flex items-center justify-center">
-            <p className="text-lg text-gray-500">Unsealing your capsule...</p>
-        </div>
-    );
+    return <div className="centered" role="status"><span className="spinner" /> Fetching your capsule…</div>;
   }
 
   if (!capsule) {
-    return (
-        <div className="min-h-screen flex flex-col items-center justify-center text-center p-4">
-            <h2 className="text-2xl font-bold text-gray-300 mb-2">Capsule Not Found</h2>
-            <p className="text-gray-500 mb-4">This memory might be lost to time, or the link is incorrect.</p>
-            <Link to="/dashboard" className="bg-blue-600 text-white font-semibold py-2 px-4 rounded-lg hover:bg-blue-700 transition-colors">
-                Return to Dashboard
-            </Link>
-        </div>
-    );
+    return <Message title="Capsule not found">It may have been deleted, or the link is wrong.</Message>;
   }
-  
+
   if (!isUnlocked(capsule)) {
-    const openDate = toDate(capsule.openDate);
     return (
-        <div className="min-h-screen flex flex-col items-center justify-center text-center p-4">
-            <h2 className="text-2xl font-bold text-gray-300 mb-2">🔒 This capsule is still sealed</h2>
-            <p className="text-gray-400 mb-4">
-                {openDate
-                  ? `"${capsule.title}" opens on ${openDate.toLocaleDateString()}.`
-                  : `"${capsule.title}" has no opening date.`}
-            </p>
-            <Link to="/dashboard" className="bg-blue-600 text-white font-semibold py-2 px-4 rounded-lg hover:bg-blue-700 transition-colors">
-                Return to Dashboard
-            </Link>
-        </div>
+      <Message title="This capsule is still sealed">
+        {toDate(capsule.openDate)
+          ? `"${capsule.title}" opens on ${formatDate(capsule.openDate)}.`
+          : `"${capsule.title}" has no opening date.`}
+      </Message>
     );
   }
 
-  const isOwner = currentUser && currentUser.uid === capsule.creatorId;
-  const creatorDisplayName = isOwner ? "You" : (capsule.creatorUsername || capsule.creatorEmail);
+  const isMe = (uid) => uid === currentUser?.uid;
+  const people = [
+    { uid: capsule.creatorId, name: capsule.creatorUsername || capsule.creatorEmail },
+    ...(capsule.collaborators || []).map((c) => ({ uid: c.uid, name: c.username || c.email })),
+  ];
+  const media = capsule.mediaUrls || [];
+  const createdAt = toDate(capsule.createdAt);
+  const waited = createdAt ? daysUntilOpen(capsule, createdAt) : null;
 
   return (
     <>
-    <div className="max-w-4xl mx-auto p-4 sm:p-6 animate-fadeIn">
-      <style>{`
-        @keyframes fadeIn {
-          from { opacity: 0; transform: translateY(10px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-        .animate-fadeIn {
-          animation: fadeIn 0.5s ease-out forwards;
-        }
-      `}</style>
-
-      <div className="mb-6">
-        <Link to="/dashboard" className="text-blue-400 hover:underline">
-          ← Back to Dashboard
-        </Link>
-      </div>
-      
-      {}
-      <div className="bg-white shadow-lg rounded-xl p-8 mb-8">
-        <h1 className="text-4xl font-extrabold text-gray-900 tracking-tight mb-2">{capsule.title}</h1>
-        <p className="text-md text-gray-500">
-          Created by: <strong className="text-gray-700">{creatorDisplayName}</strong> on {toDate(capsule.createdAt)?.toLocaleDateString()}
+      <div className="title-band blue">
+        <Link to="/dashboard" className="back"><Icon name="back" /> Capsules</Link>
+        <h1>{capsule.title}</h1>
+        <p>
+          {createdAt && `Sealed ${formatDate(createdAt)}, opened ${formatDate(capsule.openDate)}`}
+          {waited > 0 && ` after ${waited.toLocaleString()} ${waited === 1 ? "day" : "days"}`}
         </p>
       </div>
-
-      {}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        <div className="lg:col-span-2">
-            {}
-            <h2 className="text-2xl font-bold text-gray-200 mb-4">A Message From The Past</h2>
-            <div className="bg-yellow-50 border-l-4 border-yellow-400 p-6 rounded-r-lg">
-                <p className="text-lg text-gray-700 leading-relaxed whitespace-pre-wrap">
-                    {capsule.message}
-                </p>
-            </div>
-        </div>
-        
-        {}
-        {capsule.collaborators && capsule.collaborators.length > 0 && (
-            <div className="bg-gray-50 p-6 rounded-lg">
-              <h3 className="text-xl font-semibold text-gray-800 mb-4">Shared With</h3>
-              <div className="flex flex-wrap gap-2">
-                {capsule.collaborators.map(collaborator => (
-                  <span key={collaborator.uid} className="bg-blue-100 text-blue-800 text-sm font-medium px-3 py-1 rounded-full">
-                    {collaborator.uid === currentUser.uid ? `${collaborator.username} (You)` : collaborator.username}
-                  </span>
-                ))}
-              </div>
-            </div>
+      <main className={`opened${media.length ? "" : " no-media"}`}>
+        <article className="letter">
+          <p className="letter-text">{capsule.message}</p>
+          <ul className="people">
+            {people.map(({ uid, name }, i) => (
+              <li key={uid}>
+                <span className="avatar" aria-hidden="true">{name?.[0]?.toUpperCase()}</span>
+                {isMe(uid) ? "You" : name}{i === 0 && people.length > 1 && " (sealed it)"}
+              </li>
+            ))}
+          </ul>
+        </article>
+        {media.length > 0 && (
+          <div className={`media-grid count-${Math.min(media.length, 3)}`}>
+            {media.map((url, i) => (
+              <button key={url} onClick={() => setViewing(i)}>
+                <MediaThumb url={url} alt={`Memory ${i + 1}`} />
+              </button>
+            ))}
+          </div>
         )}
-      </div>
-
-
-      {}
-      {capsule.mediaUrls && capsule.mediaUrls.length > 0 && (
-        <div className="mt-12">
-            <h2 className="text-2xl font-bold text-gray-200 mb-6">Saved Memories</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
-                {capsule.mediaUrls.map((url, index) => (
-                <div 
-                    key={index} 
-                    onClick={() => openModal(url)}
-                    className="group overflow-hidden rounded-lg shadow-md cursor-pointer"
-                >
-                    <MediaThumb
-                        url={url}
-                        alt={`Memory ${index + 1}`}
-                        className="w-full h-64 object-cover text-5xl bg-gray-100 transform group-hover:scale-110 transition-transform duration-500 ease-in-out"
-                    />
-                </div>
-                ))}
-            </div>
-        </div>
+      </main>
+      {viewing !== null && (
+        <MediaViewer urls={media} index={viewing} onChange={setViewing} onClose={() => setViewing(null)} />
       )}
-    </div>
-
-    {}
-    {isModalOpen && (
-        <div 
-            className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50 p-4 animate-fadeIn"
-            onClick={closeModal}
-        >
-            <button 
-                className="absolute top-4 right-4 text-white text-4xl font-bold"
-                onClick={closeModal}
-            >
-                &times;
-            </button>
-            <div 
-                className="bg-white p-2 rounded-lg max-w-4xl max-h-[90vh] w-full"
-                onClick={(e) => e.stopPropagation()}
-            >
-                {selectedMedia.type === 'image' && (
-                    <img src={getDisplayUrl(selectedMedia.url)} alt="Enlarged view" className="w-full h-full object-contain max-h-[85vh]" />
-                )}
-                {selectedMedia.type === 'video' && (
-                    <video src={getDisplayUrl(selectedMedia.url)} controls autoPlay className="w-full h-full object-contain max-h-[80vh]">
-                        Your browser does not support the video tag.
-                    </video>
-                )}
-                {selectedMedia.type === 'pdf' && (
-                    <iframe src={selectedMedia.url} className="w-full h-[80vh]" title="PDF Viewer"></iframe>
-                )}
-                {selectedMedia.type !== 'image' && (
-                    <p className="p-2 text-center">
-                        <a href={selectedMedia.url} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">
-                            Open the original file
-                        </a>
-                    </p>
-                )}
-            </div>
-        </div>
-    )}
     </>
   );
 }
-
-export default CapsuleView;

@@ -1,4 +1,6 @@
-import { isUnlocked, minOpenDate, parseDateInput, parseEmails, toDateInputValue } from "./capsules";
+import {
+  daysUntilOpen, isUnlocked, minOpenDate, parseDateInput, parseEmails, toDateInputValue, waitProgress, yearsFromNow,
+} from "./capsules";
 
 const now = new Date(2030, 0, 15, 12);
 
@@ -28,4 +30,21 @@ test("emails are cleaned up, and invalid ones are reported", () => {
     emails: ["a@x.com", "oops"],
     invalid: ["oops"],
   });
+});
+
+test("counts calendar days, whatever the time of day", () => {
+  expect(daysUntilOpen({ openDate: new Date(2030, 0, 16) }, new Date(2030, 0, 15, 23, 59))).toBe(1);
+  expect(daysUntilOpen({ openDate: new Date(2031, 0, 15) }, now)).toBe(365);
+  expect(daysUntilOpen({}, now)).toBeNull();
+});
+
+test("the wait goes from 0 to 1", () => {
+  const capsule = { createdAt: new Date(2030, 0, 1), openDate: new Date(2030, 0, 11) };
+  expect(waitProgress(capsule, new Date(2030, 0, 6))).toBeCloseTo(0.5);
+  expect(waitProgress(capsule, new Date(2031, 0, 1))).toBe(1);
+  expect(waitProgress({}, now)).toBe(0);
+});
+
+test("quick dates are the same day in a later year", () => {
+  expect(yearsFromNow(5, now)).toBe("2035-01-15");
 });
