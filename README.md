@@ -152,7 +152,10 @@ ChronoCapsule/
 │   ├── context/
 │   ├── lib/
 │   └── App.js
+├── api/                # Vercel functions
+├── scripts/            # One-time data updates
 ├── public/
+├── firestore.rules
 ├── package.json
 └── README.md
 ```

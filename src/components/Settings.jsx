@@ -2,14 +2,15 @@ import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { auth } from "../firebase";
 import {
-  deleteUser,
   EmailAuthProvider,
   reauthenticateWithCredential,
   updatePassword,
   GoogleAuthProvider,
   reauthenticateWithPopup,
+  signOut,
 } from "firebase/auth";
-import { authErrorMessage, deleteUserData } from "../lib/account";
+import { authErrorMessage } from "../lib/account";
+import { deleteAccount } from "../lib/api";
 import { GoogleLogo } from "./Art";
 import PasswordInput from "./PasswordInput";
 
@@ -71,8 +72,7 @@ export default function Settings() {
     setIsLoading(true);
     setDeleteError(null);
 
-    /* Sign in again first: Firebase refuses to delete an account after an old
-       sign-in, and by then the data would already be gone. */
+    /* Sign in again first: api/delete-account.js only accepts a recent sign-in. */
     try {
       if (hasPassword) {
         await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, deletePassword));
@@ -86,8 +86,8 @@ export default function Settings() {
     }
 
     try {
-      await deleteUserData(user.uid);
-      await deleteUser(user);
+      await deleteAccount();
+      await signOut(auth);
       navigate("/auth");
     } catch (err) {
       console.error("Account deletion error:", err);

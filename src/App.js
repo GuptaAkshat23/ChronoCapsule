@@ -3,7 +3,7 @@ import { Routes, Route, Link, NavLink, useNavigate, Navigate, useLocation } from
 import { onAuthStateChanged, signOut } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { auth, db } from "./firebase";
-import { claimUsername, USERNAME_TAKEN } from "./lib/account";
+import { claimUsername, refreshEmailVerified, USERNAME_TAKEN } from "./lib/account";
 
 import Welcome from "./components/Welcome";
 import AuthPage from "./components/AuthPage";
@@ -18,6 +18,7 @@ import { Icon, Logo } from "./components/Art";
 export default function App() {
   const [currentUser, setCurrentUser] = useState(null);
   const [username, setUsername] = useState("");
+  const [emailVerified, setEmailVerified] = useState(false);
   const [needsUsername, setNeedsUsername] = useState(false);
   const [usernameError, setUsernameError] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -39,8 +40,14 @@ export default function App() {
       let name = "";
       let missing = false;
       let problem = null;
+      let verified = false;
       if (user) {
         name = user.email;
+        try {
+          verified = await refreshEmailVerified(user);
+        } catch (err) {
+          console.error("Couldn't check the email confirmation:", err);
+        }
         try {
           const snap = await getDoc(doc(db, "users", user.uid));
           if (snap.exists()) {
@@ -70,6 +77,7 @@ export default function App() {
       if (latestUser !== user) return; // signed out or switched account meanwhile
       setCurrentUser(user);
       setUsername(name);
+      setEmailVerified(verified);
       setNeedsUsername(missing);
       setUsernameError(problem);
       setLoading(false);
@@ -91,6 +99,8 @@ export default function App() {
       console.error("Sign-out error:", err);
     }
   };
+
+  const emailProps = { emailVerified, onEmailVerified: () => setEmailVerified(true) };
 
   if (loading) {
     return <div className="centered" role="status" aria-label="Loading"><span className="spinner" /></div>;
@@ -136,7 +146,7 @@ export default function App() {
         />
         <Route
           path="/dashboard"
-          element={<ProtectedRoute currentUser={currentUser}><Dashboard user={currentUser} username={username} /></ProtectedRoute>}
+          element={<ProtectedRoute currentUser={currentUser}><Dashboard user={currentUser} username={username} {...emailProps} /></ProtectedRoute>}
         />
         <Route
           path="/create-capsule"
@@ -144,7 +154,7 @@ export default function App() {
         />
         <Route
           path="/capsule/:capsuleId"
-          element={<ProtectedRoute currentUser={currentUser}><CapsuleView /></ProtectedRoute>}
+          element={<ProtectedRoute currentUser={currentUser}><CapsuleView {...emailProps} /></ProtectedRoute>}
         />
         <Route
           path="/settings"

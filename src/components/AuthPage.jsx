@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
   createUserWithEmailAndPassword,
+  sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
 } from "firebase/auth";
@@ -63,7 +64,9 @@ export default function AuthPage({ onUsernameChosen }) {
     setIsLoading(true);
     try {
       onUsernameChosen(clean);
-      await createUserWithEmailAndPassword(auth, email.trim(), password);
+      const { user } = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      // The dashboard offers to send it again, so a failure here is no problem.
+      sendEmailVerification(user).catch((err) => console.error("Couldn't send the email:", err));
     } catch (err) {
       onUsernameChosen(null);
       setError(authErrorMessage(err.code));

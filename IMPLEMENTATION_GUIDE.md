@@ -68,52 +68,21 @@ For better performance, add to `public/index.html` `<head>`:
 
 ## Step 4 — Firestore Security Rules
 
-Replace your Firestore rules with these in **Firebase Console → Firestore → Rules**:
+The rules are in [`firestore.rules`](firestore.rules). Copy that file into **Firebase Console → Firestore → Rules** and choose Publish. Do this again whenever the file changes.
 
-```
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
+If the project already has users or capsules from before `capsuleContents` and `usernames` existed, update them once with `scripts/migrate.js`. The top of that file explains how.
 
-    // Users can read/write their own profile
-    match /users/{userId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null && request.auth.uid == userId;
-      allow update: if request.auth != null && request.auth.uid == userId;
-      allow delete: if request.auth != null && request.auth.uid == userId;
-    }
+---
 
-    // Username uniqueness check (read-only for auth users)
-    // Already covered by the users rule above
+## Step 4b — Server Functions
 
-    // Capsules
-    match /capsules/{capsuleId} {
-      // Read: creator or collaborator
-      allow read: if request.auth != null && (
-        resource.data.creatorId == request.auth.uid ||
-        request.auth.token.email in resource.data.collaboratorEmails
-      );
+The functions in `api/` run on Vercel. They delete capsules and accounts together with their Cloudinary files. Add these in **Vercel → Project → Settings → Environment Variables**, and never to a `REACT_APP_` variable, because those are public:
 
-      // Create: authenticated users only, must set own uid as creatorId
-      allow create: if request.auth != null &&
-        request.resource.data.creatorId == request.auth.uid &&
-        request.resource.data.title is string &&
-        request.resource.data.title.size() > 0 &&
-        request.resource.data.title.size() <= 80 &&
-        request.resource.data.message is string &&
-        request.resource.data.message.size() > 0;
-
-      // Update: creator only
-      allow update: if request.auth != null &&
-        resource.data.creatorId == request.auth.uid;
-
-      // Delete: creator only
-      allow delete: if request.auth != null &&
-        resource.data.creatorId == request.auth.uid;
-    }
-  }
-}
-```
+| Name | Value |
+|---|---|
+| `FIREBASE_SERVICE_ACCOUNT` | The whole content of the key file from Firebase Console → Project Settings → Service accounts |
+| `CLOUDINARY_API_KEY` | From Cloudinary → Settings → API Keys |
+| `CLOUDINARY_API_SECRET` | From the same page |
 
 ---
 

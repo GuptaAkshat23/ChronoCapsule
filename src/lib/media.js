@@ -40,12 +40,12 @@ async function uploadFile(file) {
   if (!response.ok || !data.secure_url) {
     throw new Error(data.error?.message || "Upload failed");
   }
-  return data.secure_url;
+  return { url: data.secure_url, id: `${data.resource_type}/${data.public_id}` };
 }
 
 export class UploadError extends Error {}
 
-/** Uploads every file, or throws an UploadError that names the ones that failed. */
+/** Uploads every file and returns their addresses and Cloudinary ids, or throws an UploadError that names the ones that failed. */
 export async function uploadFiles(files) {
   const results = await Promise.allSettled(files.map(uploadFile));
   const failed = files.filter((_, i) => results[i].status === "rejected");

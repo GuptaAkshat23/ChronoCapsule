@@ -1,35 +1,38 @@
-import {
-  collection, deleteDoc, doc, getDocs, query, setDoc, where, writeBatch,
-} from "firebase/firestore";
+import { doc, runTransaction } from "firebase/firestore";
 import { db } from "../firebase";
 
 export const sanitizeUsername = (value) => value.replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24);
 
 export const USERNAME_TAKEN = "That username is taken. Please choose another.";
 
-/** Saves the signed-in user's profile. Returns false if someone else has the username. */
-export async function claimUsername(user, username) {
-  const snap = await getDocs(query(collection(db, "users"), where("username", "==", username)));
-  if (snap.docs.some((d) => d.id !== user.uid)) return false;
-
-  await setDoc(doc(db, "users", user.uid), {
-    uid: user.uid,
-    username,
-    email: user.email,
-    createdAt: new Date(),
+/**
+ * Saves the signed-in user's profile. Returns false if someone else has the username.
+ * The transaction and the one document per name stop two people from getting the same one.
+ */
+export function claimUsername(user, username) {
+  const nameRef = doc(db, "usernames", username.toLowerCase());
+  return runTransaction(db, async (transaction) => {
+    if ((await transaction.get(nameRef)).exists()) return false;
+    transaction.set(nameRef, { uid: user.uid });
+    transaction.set(doc(db, "users", user.uid), {
+      uid: user.uid,
+      username,
+      email: user.email,
+      createdAt: new Date(),
+    });
+    return true;
   });
-  return true;
 }
 
-/** Deletes the capsules the user created, then their profile. */
-export async function deleteUserData(uid) {
-  const snap = await getDocs(query(collection(db, "capsules"), where("creatorId", "==", uid)));
-  for (let i = 0; i < snap.docs.length; i += 500) { // Firestore batch limit
-    const batch = writeBatch(db);
-    snap.docs.slice(i, i + 500).forEach((d) => batch.delete(d.ref));
-    await batch.commit();
-  }
-  await deleteDoc(doc(db, "users", uid));
+/**
+ * Tells whether the user's email is confirmed. A sign-in token keeps the old answer
+ * for up to an hour, and the database rules read the token, so it is renewed if needed.
+ */
+export async function refreshEmailVerified(user) {
+  if (!user.emailVerified) return false;
+  const { claims } = await user.getIdTokenResult();
+  if (!claims.email_verified) await user.getIdToken(true);
+  return true;
 }
 
 const AUTH_ERRORS = {

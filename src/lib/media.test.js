@@ -23,8 +23,8 @@ describe("uploads", () => {
   const respondWith = (ok, body) => { global.fetch = jest.fn(async () => ({ ok, json: async () => body })); };
 
   test("go to the endpoint that accepts videos", async () => {
-    respondWith(true, { secure_url: "https://x/a.mp4" });
-    await expect(uploadFiles([file("a.mp4")])).resolves.toEqual(["https://x/a.mp4"]);
+    respondWith(true, { secure_url: "https://x/a.mp4", resource_type: "video", public_id: "folder/a" });
+    await expect(uploadFiles([file("a.mp4")])).resolves.toEqual([{ url: "https://x/a.mp4", id: "video/folder/a" }]);
     expect(global.fetch.mock.calls[0][0]).toMatch(/\/auto\/upload$/);
   });
 

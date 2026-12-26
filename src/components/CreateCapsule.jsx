@@ -2,10 +2,11 @@ import React, { useEffect, useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { auth, db } from "../firebase";
 import {
-  collection, addDoc, Timestamp,
+  collection, Timestamp,
   doc, getDoc, query, where, getDocs,
 } from "firebase/firestore";
 import { formatDate, minOpenDate, parseDateInput, parseEmails, yearsFromNow } from "../lib/capsules";
+import { sealCapsule } from "../lib/content";
 import { UploadError, uploadFiles } from "../lib/media";
 import { BigCapsule, Icon } from "./Art";
 
@@ -66,22 +67,20 @@ export default function CreateCapsule() {
 
       /* Step 2 — upload media */
       setProgress({ step: 2, label: steps[2] });
-      const mediaUrls = await uploadFiles(files);
+      const media = await uploadFiles(files);
 
       /* Step 3 — write to Firestore */
       setProgress({ step: 3, label: steps[3] });
-      await addDoc(collection(db, "capsules"), {
+      await sealCapsule({
         creatorId: currentUser.uid,
         creatorEmail: currentUser.email,
         creatorUsername,
         title: title.trim(),
-        message: message.trim(),
         openDate: Timestamp.fromDate(parseDateInput(openDate)),
-        mediaUrls,
         createdAt: Timestamp.now(),
         collaboratorEmails: emails,
         collaborators: collaboratorsData,
-      });
+      }, { message: message.trim(), media });
 
       setProgress({ step: 4, label: steps[4] });
       setTimeout(() => navigate("/dashboard"), 1800);
