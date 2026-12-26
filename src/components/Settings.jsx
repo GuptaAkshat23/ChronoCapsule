@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { auth, db } from "../firebase";
+import { auth } from "../firebase";
 import {
   deleteUser,
   EmailAuthProvider,
@@ -9,7 +9,7 @@ import {
   GoogleAuthProvider,
   reauthenticateWithPopup,
 } from "firebase/auth";
-import { doc, deleteDoc } from "firebase/firestore";
+import { authErrorMessage, deleteUserData } from "../lib/account";
 
 export default function Settings() {
   const navigate = useNavigate();
@@ -25,9 +25,19 @@ export default function Settings() {
   const [isLoading, setIsLoading] = useState(false);
   const [deleteStep, setDeleteStep] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deleteError, setDeleteError] = useState(null);
 
-  /* Detect if user signed in via Google (no password) */
-  const isGoogleUser = user?.providerData?.some((p) => p.providerId === "google.com");
+  /* An account can have both a password and Google */
+  const providers = user?.providerData?.map((p) => p.providerId) || [];
+  const isGoogleUser = providers.includes("google.com");
+  const hasPassword = providers.includes("password") || !isGoogleUser;
+  const signInMethod = [isGoogleUser && "Google", hasPassword && "Email & Password"].filter(Boolean).join(", ");
+
+  const passwordErrorMessage = (code) =>
+    ["auth/invalid-credential", "auth/wrong-password"].includes(code)
+      ? "The current password is incorrect."
+      : authErrorMessage(code);
 
   /* ── Change password ── */
   const handleChangePassword = async (e) => {
@@ -46,11 +56,7 @@ export default function Settings() {
       setSuccess("Password updated successfully.");
       setOldPassword(""); setNewPassword(""); setConfirmPassword("");
     } catch (err) {
-      const msg = {
-        "auth/wrong-password": "The current password is incorrect.",
-        "auth/too-many-requests": "Too many attempts. Please wait and try again.",
-      }[err.code] || "An error occurred. Please try again.";
-      setError(msg);
+      setError(passwordErrorMessage(err.code));
     } finally {
       setIsLoading(false);
     }
@@ -59,22 +65,42 @@ export default function Settings() {
   /* ── Delete account ── */
   const handleDeleteAccount = async () => {
     if (deleteConfirmText !== "DELETE") {
-      setError("Type DELETE exactly to confirm.");
+      setDeleteError("Type DELETE exactly to confirm.");
       return;
     }
     setIsLoading(true);
-    setError(null);
+    setDeleteError(null);
+
+    /* Sign in again first: Firebase refuses to delete an account after an old
+       sign-in, and by then the data would already be gone. */
     try {
-      if (isGoogleUser) {
+      if (hasPassword) {
+        await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, deletePassword));
+      } else {
         await reauthenticateWithPopup(user, new GoogleAuthProvider());
       }
-      await deleteDoc(doc(db, "users", user.uid));
+    } catch (err) {
+      setDeleteError(`${passwordErrorMessage(err.code)} Nothing was deleted.`);
+      setIsLoading(false);
+      return;
+    }
+
+    try {
+      await deleteUserData(user.uid);
       await deleteUser(user);
       navigate("/auth");
     } catch (err) {
-      setError("Couldn't delete account. You may need to sign in again first.");
+      console.error("Account deletion error:", err);
+      setDeleteError("Couldn't finish deleting your account. Please try again.");
       setIsLoading(false);
     }
+  };
+
+  const closeDelete = () => {
+    setDeleteStep(false);
+    setDeleteConfirmText("");
+    setDeletePassword("");
+    setDeleteError(null);
   };
 
   const EyeIcon = ({ open }) => open ? (
@@ -225,7 +251,7 @@ export default function Settings() {
           </div>
           <div className="info-row">
             <span className="info-key">Sign-in method</span>
-            <span className="info-val">{isGoogleUser ? "Google" : "Email & Password"}</span>
+            <span className="info-val">{signInMethod}</span>
           </div>
         </div>
       </div>
@@ -235,7 +261,7 @@ export default function Settings() {
         <h3 className="section-card-title">Change Password</h3>
         <p className="section-card-sub">Use a strong, unique password you don't use elsewhere.</p>
 
-        {isGoogleUser ? (
+        {!hasPassword ? (
           <div className="google-notice">
             <svg viewBox="0 0 24 24" width="18" height="18">
               <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
@@ -309,16 +335,27 @@ export default function Settings() {
         <h3 className="section-card-title">Delete Account</h3>
         <p className="section-card-sub">
           Permanently delete your account and all capsules. This cannot be undone.
-          {isGoogleUser && " You'll be prompted to re-authenticate with Google."}
+          {!hasPassword && " You'll be prompted to re-authenticate with Google."}
         </p>
 
         {!deleteStep ? (
-          <button className="btn-danger" onClick={() => { setDeleteStep(true); setError(null); }}>
+          <button className="btn-danger" onClick={() => { setDeleteStep(true); setDeleteError(null); }}>
             Delete My Account
           </button>
         ) : (
           <div className="delete-confirm-area">
-            {error && <div className="alert alert-error">{error}</div>}
+            {deleteError && <div className="alert alert-error" role="alert">{deleteError}</div>}
+            {hasPassword && (
+              <input
+                type="password"
+                value={deletePassword}
+                onChange={(e) => setDeletePassword(e.target.value)}
+                placeholder="Your password"
+                aria-label="Your password"
+                autoComplete="current-password"
+                className="delete-input"
+              />
+            )}
             <p className="delete-label">Type <strong>DELETE</strong> to confirm:</p>
             <input
               type="text"
@@ -337,7 +374,7 @@ export default function Settings() {
                 : "Confirm Delete Forever"
               }
             </button>
-            <button className="btn-cancel-delete" onClick={() => { setDeleteStep(false); setDeleteConfirmText(""); setError(null); }}>
+            <button className="btn-cancel-delete" onClick={closeDelete}>
               Cancel
             </button>
           </div>

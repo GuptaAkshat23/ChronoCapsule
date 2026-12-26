@@ -3,38 +3,46 @@ import { Link } from "react-router-dom";
 import { db } from "../firebase";
 import {
   collection, query, where, onSnapshot,
-  doc, deleteDoc, getDoc,
+  doc, deleteDoc,
 } from "firebase/firestore";
+import { isUnlocked, toDate } from "../lib/capsules";
+import MediaThumb from "./MediaThumb";
 
-export default function Dashboard({ user }) {
+export default function Dashboard({ user, username }) {
   const [ownedCapsules, setOwnedCapsules] = useState([]);
   const [sharedCapsules, setSharedCapsules] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [username, setUsername] = useState("");
+  const [ownedLoaded, setOwnedLoaded] = useState(false);
+  const [sharedLoaded, setSharedLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [now, setNow] = useState(() => new Date());
   const [deleteConfirm, setDeleteConfirm] = useState(null); // capsule id
 
-  /* ── Fetch username ── */
+  /* ── Unlock capsules while the page stays open ── */
   useEffect(() => {
-    if (!user) return;
-    getDoc(doc(db, "users", user.uid)).then((snap) => {
-      setUsername(snap.exists() ? snap.data().username : user.email);
-    });
-  }, [user]);
+    const timer = setInterval(() => setNow(new Date()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
 
   /* ── Real-time capsule listeners ── */
   useEffect(() => {
-    if (!user?.uid) { setIsLoading(false); return; }
+    if (!user?.uid) return;
+    const onError = (setLoaded) => (err) => {
+      console.error("Couldn't load capsules:", err);
+      setLoadError(true);
+      setLoaded(true);
+    };
 
     const q1 = query(collection(db, "capsules"), where("creatorId", "==", user.uid));
     const unsub1 = onSnapshot(q1, (snap) => {
       setOwnedCapsules(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-      setIsLoading(false);
-    });
+      setOwnedLoaded(true);
+    }, onError(setOwnedLoaded));
 
     const q2 = query(collection(db, "capsules"), where("collaboratorEmails", "array-contains", user.email));
     const unsub2 = onSnapshot(q2, (snap) => {
       setSharedCapsules(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-    });
+      setSharedLoaded(true);
+    }, onError(setSharedLoaded));
 
     return () => { unsub1(); unsub2(); };
   }, [user]);
@@ -55,8 +63,8 @@ export default function Dashboard({ user }) {
     return unique.sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0));
   }, [ownedCapsules, sharedCapsules]);
 
-  const now = new Date();
-  const openCount = allCapsules.filter((c) => c.openDate.toDate() <= now).length;
+  const isLoading = !ownedLoaded || !sharedLoaded;
+  const openCount = allCapsules.filter((c) => isUnlocked(c, now)).length;
   const sealedCount = allCapsules.length - openCount;
 
   return (
@@ -315,12 +323,18 @@ export default function Dashboard({ user }) {
         </Link>
       </div>
 
+      {loadError && (
+        <p role="alert" style={{ color: "#f08080", marginBottom: 20 }}>
+          Some capsules couldn't be loaded. Check your connection and refresh the page.
+        </p>
+      )}
+
       {/* Grid */}
       {isLoading ? (
         <div className="loading-row">
           <div className="mini-spinner" /> Loading your capsules…
         </div>
-      ) : allCapsules.length === 0 ? (
+      ) : allCapsules.length === 0 ? !loadError && (
         <div className="empty-state">
           <div className="empty-icon">📦</div>
           <h3 className="empty-title">Your vault is empty</h3>
@@ -332,10 +346,11 @@ export default function Dashboard({ user }) {
       ) : (
         <div className="capsule-grid">
           {allCapsules.map((capsule, i) => {
-            const isOpen = capsule.openDate.toDate() <= now;
+            const isOpen = isUnlocked(capsule, now);
             const isOwner = capsule.creatorId === user.uid;
-            const thumbs = (capsule.mediaUrls || []).slice(0, 3);
-            const extra = (capsule.mediaUrls || []).length - 3;
+            const media = isOpen ? capsule.mediaUrls || [] : []; // no peeking at sealed ones
+            const thumbs = media.slice(0, 3);
+            const extra = media.length - 3;
 
             return (
               <div
@@ -362,7 +377,7 @@ export default function Dashboard({ user }) {
                     <span className="date-icon">{isOpen ? "🔓" : "🔒"}</span>
                     {isOpen
                       ? "Available to open!"
-                      : `Opens ${capsule.openDate.toDate().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`
+                      : `Opens ${toDate(capsule.openDate)?.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`
                     }
                   </div>
                 </div>
@@ -371,7 +386,7 @@ export default function Dashboard({ user }) {
                 {thumbs.length > 0 && (
                   <div className="thumb-strip">
                     {thumbs.map((url, j) => (
-                      <img key={j} src={url} alt="" className="thumb-img" />
+                      <MediaThumb key={j} url={url} className="thumb-img" />
                     ))}
                     {extra > 0 && <div className="thumb-more">+{extra}</div>}
                   </div>

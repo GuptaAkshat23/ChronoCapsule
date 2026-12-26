@@ -1,14 +1,14 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { auth, db } from "../firebase";
 import {
   collection, addDoc, Timestamp,
   doc, getDoc, query, where, getDocs,
 } from "firebase/firestore";
+import { minOpenDate, parseDateInput, parseEmails } from "../lib/capsules";
+import { UploadError, uploadFiles } from "../lib/media";
 
-const CLOUDINARY_CLOUD_NAME = "dbijv7rqo";
-const CLOUDINARY_UPLOAD_PRESET = "chrono_capsule_uploads";
-const CLOUDINARY_UPLOAD_URL = `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`;
+const IN_QUERY_LIMIT = 10; // emails per Firestore "in" query
 
 export default function CreateCapsule() {
   const [title, setTitle] = useState("");
@@ -23,16 +23,26 @@ export default function CreateCapsule() {
   const navigate = useNavigate();
   const currentUser = auth.currentUser;
 
-  /* Min date = tomorrow */
-  const tomorrow = new Date();
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  const minDate = tomorrow.toISOString().split("T")[0];
+  const minDate = minOpenDate();
 
   const steps = ["", "Verifying collaborators…", "Uploading memories…", "Sealing the capsule…", "Done ✓"];
 
   const handleCreate = async (e) => {
     e.preventDefault();
     if (!currentUser) return;
+    if (!title.trim() || !message.trim()) {
+      setError("Please add a title and a message.");
+      return;
+    }
+    if (openDate < minOpenDate()) {
+      setError("The unlock date must be tomorrow or later.");
+      return;
+    }
+    const { emails, invalid } = parseEmails(collaborators, currentUser.email);
+    if (invalid.length) {
+      setError(`Check the email address: ${invalid.join(", ")}`);
+      return;
+    }
     setError(null);
     setIsLoading(true);
 
@@ -44,34 +54,17 @@ export default function CreateCapsule() {
         ? creatorSnap.data().username
         : currentUser.email;
 
-      /* Resolve collaborator emails */
-      const emails = collaborators
-        .split(",")
-        .map((e) => e.trim().toLowerCase())
-        .filter((e) => e && e !== currentUser.email);
-
+      /* Look up which collaborators already have an account */
       const collaboratorsData = [];
-      if (emails.length) {
-        const usersRef = collection(db, "users");
-        const q = query(usersRef, where("email", "in", emails.slice(0, 10))); // Firestore in-query max 10
+      for (let i = 0; i < emails.length; i += IN_QUERY_LIMIT) {
+        const q = query(collection(db, "users"), where("email", "in", emails.slice(i, i + IN_QUERY_LIMIT)));
         const snap = await getDocs(q);
-        snap.forEach((d) => collaboratorsData.push({ uid: d.data().uid, email: d.data().email, username: d.data().username }));
+        snap.forEach((d) => collaboratorsData.push({ uid: d.id, email: d.data().email, username: d.data().username }));
       }
 
       /* Step 2 — upload media */
       setProgress({ step: 2, label: steps[2] });
-      let mediaUrls = [];
-      if (files.length) {
-        const uploads = [...files].map((file) => {
-          const fd = new FormData();
-          fd.append("file", file);
-          fd.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
-          return fetch(CLOUDINARY_UPLOAD_URL, { method: "POST", body: fd })
-            .then((r) => r.json());
-        });
-        const results = await Promise.all(uploads);
-        mediaUrls = results.filter((r) => r.secure_url).map((r) => r.secure_url);
-      }
+      const mediaUrls = await uploadFiles(files);
 
       /* Step 3 — write to Firestore */
       setProgress({ step: 3, label: steps[3] });
@@ -81,7 +74,7 @@ export default function CreateCapsule() {
         creatorUsername,
         title: title.trim(),
         message: message.trim(),
-        openDate: Timestamp.fromDate(new Date(openDate)),
+        openDate: Timestamp.fromDate(parseDateInput(openDate)),
         mediaUrls,
         createdAt: Timestamp.now(),
         collaboratorEmails: emails,
@@ -92,19 +85,23 @@ export default function CreateCapsule() {
       setTimeout(() => navigate("/dashboard"), 1200);
     } catch (err) {
       console.error(err);
-      setError("Something went wrong. Please try again.");
+      setError(err instanceof UploadError ? err.message : "Something went wrong. Please try again.");
       setProgress({ step: 0, label: "" });
-    } finally {
+      // Only on failure: after a success the button must stay off until the page changes.
       setIsLoading(false);
     }
   };
 
   const fileCount = files.length;
-  const filePreviews = fileCount
-    ? Array.from(files)
-        .slice(0, 4)
-        .map((f) => URL.createObjectURL(f))
-    : [];
+  const [filePreviews, setFilePreviews] = useState([]);
+  useEffect(() => {
+    const previews = files.slice(0, 4).map((file) => ({
+      url: URL.createObjectURL(file),
+      isVideo: file.type.startsWith("video/"),
+    }));
+    setFilePreviews(previews);
+    return () => previews.forEach((p) => URL.revokeObjectURL(p.url));
+  }, [files]);
 
   return (
     <div className="cc-root">
@@ -235,8 +232,6 @@ export default function CreateCapsule() {
         <div className="cc-card">
           <div className="card-section-title">📝 Capsule Details</div>
 
-          {error && <div className="alert-error">{error}</div>}
-
           <div className="field-group">
             <label className="field-label">Title</label>
             <input
@@ -275,7 +270,7 @@ export default function CreateCapsule() {
           <label className={`file-drop ${fileCount ? "has-files" : ""}`}>
             <input
               type="file" multiple accept="image/*,video/*"
-              onChange={(e) => setFiles(e.target.files)}
+              onChange={(e) => setFiles(Array.from(e.target.files))}
             />
             {fileCount === 0 ? (
               <>
@@ -287,8 +282,10 @@ export default function CreateCapsule() {
               <>
                 <p className="upload-text"><strong>{fileCount} file{fileCount > 1 ? "s" : ""}</strong> selected</p>
                 <div className="thumb-row">
-                  {filePreviews.map((src, i) => (
-                    <img key={i} src={src} alt="" className="thumb" />
+                  {filePreviews.map(({ url, isVideo }) => (
+                    isVideo
+                      ? <video key={url} src={url} className="thumb" muted playsInline preload="metadata" />
+                      : <img key={url} src={url} alt="" className="thumb" />
                   ))}
                   {fileCount > 4 && <div className="thumb-extra">+{fileCount - 4}</div>}
                 </div>
@@ -308,7 +305,7 @@ export default function CreateCapsule() {
               placeholder="friend@example.com, another@example.com"
               className="field-input"
             />
-            <p className="field-hint">Separate multiple emails with commas. Only registered ChronoCapsule users will be added.</p>
+            <p className="field-hint">Separate multiple emails with commas. Anyone without an account will see the capsule once they sign up with that email.</p>
           </div>
         </div>
 
@@ -324,6 +321,8 @@ export default function CreateCapsule() {
             <p className="progress-label">{progress.label}</p>
           </div>
         )}
+
+        {error && <div className="alert-error" role="alert">{error}</div>}
 
         <button type="submit" disabled={isLoading} className="btn-seal" style={{ marginTop: 8 }}>
           {isLoading ? (

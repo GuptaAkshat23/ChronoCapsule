@@ -75,8 +75,6 @@ This project was built to explore and demonstrate:
 
 - 🔄 **Real-Time Updates** Capsules update instantly with Firebase real-time data synchronization.
 
-- 🌗 **Theme Toggling** Light and dark mode support for a personalized experience.
-
 - 📦 **Capsule Management** Create, view, organize, and manage digital time capsules with metadata and sharing capabilities.
 
 ---
@@ -99,7 +97,7 @@ Ensure you have the following installed:
 
 1. **Clone the repository**
    ```bash
-   git clone [https://github.com/GuptaAkshat23/ChronoCapsule.git](https://github.com/GuptaAkshat23/ChronoCapsule.git)
+   git clone https://github.com/GuptaAkshat23/ChronoCapsule.git
    ```
 
 2. **Navigate to the project directory**
@@ -113,12 +111,14 @@ Ensure you have the following installed:
    ```
 
 4. **Configure environment variables**
-   Create a `.env` file in the root directory and add the required keys:
+   Copy `.env.example` to `.env` in the root directory and fill in the keys. The Cloudinary cloud name and upload preset are set in `src/lib/media.js`:
    ```env
    REACT_APP_FIREBASE_API_KEY=your_api_key
    REACT_APP_FIREBASE_AUTH_DOMAIN=your_auth_domain
    REACT_APP_FIREBASE_PROJECT_ID=your_project_id
-   REACT_APP_CLOUDINARY_CLOUD_NAME=your_cloud_name
+   REACT_APP_FIREBASE_STORAGE_BUCKET=your_storage_bucket
+   REACT_APP_FIREBASE_MESSAGING_SENDER_ID=your_messaging_sender_id
+   REACT_APP_FIREBASE_APP_ID=your_app_id
    ```
 
 ---
@@ -147,11 +147,10 @@ npm test
 ```text
 ChronoCapsule/
 ├── src/
+│   ├── assets/
 │   ├── components/
-│   ├── pages/
 │   ├── context/
-│   ├── services/
-│   ├── styles/
+│   ├── lib/
 │   └── App.js
 ├── public/
 ├── package.json

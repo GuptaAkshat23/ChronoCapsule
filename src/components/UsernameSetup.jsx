@@ -1,17 +1,15 @@
 import React, { useState } from "react";
-import { doc, setDoc, collection, query, where, getDocs } from "firebase/firestore";
-import { auth, db } from "../firebase";
+import { auth } from "../firebase";
+import { claimUsername, sanitizeUsername, USERNAME_TAKEN } from "../lib/account";
 
-function UsernameSetup({ onComplete }) {
+function UsernameSetup({ onComplete, onSignOut, initialError = null }) {
   const [username, setUsername] = useState("");
-  const [error, setError] = useState(null);
+  const [error, setError] = useState(initialError);
   const [isLoading, setIsLoading] = useState(false);
-
-  const sanitize = (val) => val.replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const clean = sanitize(username);
+    const clean = sanitizeUsername(username);
     if (clean.length < 3) {
       setError("Username must be at least 3 characters (letters, numbers, underscores only).");
       return;
@@ -24,25 +22,14 @@ function UsernameSetup({ onComplete }) {
       const user = auth.currentUser;
       if (!user) throw new Error("Not authenticated.");
 
-      // Check uniqueness
-      const q = query(collection(db, "users"), where("username", "==", clean));
-      const snap = await getDocs(q);
-      if (!snap.empty) {
-        setError("That username is already taken. Try another.");
-        setIsLoading(false);
-        return;
+      if (await claimUsername(user, clean)) {
+        onComplete(clean);
+      } else {
+        setError(USERNAME_TAKEN);
       }
-
-      await setDoc(doc(db, "users", user.uid), {
-        uid: user.uid,
-        username: clean,
-        email: user.email,
-        createdAt: new Date(),
-      });
-
-      onComplete(clean);
     } catch (err) {
-      setError(err.message);
+      console.error("Couldn't save the username:", err);
+      setError("Couldn't save your username. Please try again.");
     } finally {
       setIsLoading(false);
     }
@@ -66,7 +53,7 @@ function UsernameSetup({ onComplete }) {
               <input
                 type="text"
                 value={username}
-                onChange={(e) => setUsername(sanitize(e.target.value))}
+                onChange={(e) => setUsername(sanitizeUsername(e.target.value))}
                 placeholder="your_username"
                 maxLength={24}
                 required
@@ -82,6 +69,9 @@ function UsernameSetup({ onComplete }) {
               ) : (
                 "Claim Username"
               )}
+            </button>
+            <button type="button" onClick={onSignOut} disabled={isLoading} className="btn-sign-out">
+              Sign out
             </button>
           </form>
         </div>
@@ -157,6 +147,10 @@ function UsernameSetup({ onComplete }) {
         .btn-primary:hover:not(:disabled) { opacity: .9; transform: translateY(-1px); }
         .btn-primary:disabled { opacity: .5; cursor: not-allowed; transform: none; }
         .full-width { width: 100%; }
+        .btn-sign-out {
+          background: transparent; border: none; cursor: pointer;
+          color: #8a7a5a; font-size: .85rem; padding: 8px;
+        }
         .spinner-row { display: flex; align-items: center; justify-content: center; gap: 8px; }
         .spinner {
           width: 14px; height: 14px; border-radius: 50%;

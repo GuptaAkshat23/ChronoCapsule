@@ -138,7 +138,7 @@ npm start
 
 ## Notes
 
-- **Cloudinary config** in `CreateCapsule.jsx` still uses hardcoded `CLOUD_NAME`/`UPLOAD_PRESET`. 
+- **Cloudinary config** in `src/lib/media.js` still uses hardcoded `CLOUD_NAME`/`UPLOAD_PRESET`. 
   Move these to `.env` as `REACT_APP_CLOUDINARY_CLOUD_NAME` and `REACT_APP_CLOUDINARY_UPLOAD_PRESET` for production.
 - The client-side rate limiter resets on page refresh — for production, pair with Firebase App Check.
 - `CapsuleView.jsx` uses the same dark theme via Tailwind classes but doesn't need replacement unless you want full consistency — consider adding inline styles matching the new palette.

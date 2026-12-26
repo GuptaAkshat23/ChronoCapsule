@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Routes, Route, Link, useNavigate, Navigate, useLocation } from "react-router-dom";
 import { onAuthStateChanged, signOut } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { auth, db } from "./firebase";
+import { claimUsername, USERNAME_TAKEN } from "./lib/account";
 
 import Welcome from "./components/Welcome";
 import AuthPage from "./components/AuthPage";
@@ -11,29 +12,65 @@ import ProtectedRoute from "./components/ProtectedRoute";
 import CreateCapsule from "./components/CreateCapsule";
 import CapsuleView from "./components/CapsuleView";
 import Settings from "./components/Settings";
+import UsernameSetup from "./components/UsernameSetup";
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState(null);
   const [username, setUsername] = useState("");
+  const [needsUsername, setNeedsUsername] = useState(false);
+  const [usernameError, setUsernameError] = useState(null);
   const [loading, setLoading] = useState(true);
   const [navOpen, setNavOpen] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
+  // The username typed on the sign-up form. It is saved once the account exists,
+  // because only signed-in users should be able to look usernames up.
+  const pendingUsername = useRef(null);
 
   /* ── Auth state listener ── */
   useEffect(() => {
+    let latestUser;
     const unsub = onAuthStateChanged(auth, async (user) => {
-      setCurrentUser(user);
+      latestUser = user;
+      const wantedUsername = pendingUsername.current;
+      pendingUsername.current = null;
+
+      let name = "";
+      let missing = false;
+      let problem = null;
       if (user) {
+        name = user.email;
         try {
           const snap = await getDoc(doc(db, "users", user.uid));
-          setUsername(snap.exists() ? snap.data().username : user.email);
-        } catch {
-          setUsername(user.email);
+          if (snap.exists()) {
+            name = snap.data().username;
+          } else {
+            missing = true;
+          }
+        } catch (err) {
+          console.error("Couldn't load the profile:", err);
+          missing = Boolean(wantedUsername); // a new account can't have one yet
         }
-      } else {
-        setUsername("");
+        if (missing && wantedUsername) {
+          try {
+            if (await claimUsername(user, wantedUsername)) {
+              name = wantedUsername;
+              missing = false;
+            } else {
+              problem = USERNAME_TAKEN;
+            }
+          } catch (err) {
+            console.error("Couldn't save the username:", err);
+            problem = "Your account was created, but the username wasn't saved. Please try again.";
+          }
+        }
       }
+
+      if (latestUser !== user) return; // signed out or switched account meanwhile
+      setCurrentUser(user);
+      setUsername(name);
+      setNeedsUsername(missing);
+      setUsernameError(problem);
       setLoading(false);
     });
     return unsub;
@@ -81,6 +118,14 @@ export default function App() {
         body { background: #0a0805; color: #e8d5a3; font-family: 'DM Sans', sans-serif; }
         a { text-decoration: none; }
       `}</style>
+
+      {needsUsername && (
+        <UsernameSetup
+          initialError={usernameError}
+          onComplete={(name) => { setUsername(name); setNeedsUsername(false); }}
+          onSignOut={handleLogout}
+        />
+      )}
 
       {/* ── Navbar (only when signed in & not on auth pages) ── */}
       {currentUser && !isAuthRoute && (
@@ -236,11 +281,15 @@ export default function App() {
           <Route path="/" element={<Welcome />} />
           <Route
             path="/auth"
-            element={!currentUser ? <AuthPage /> : <Navigate to="/dashboard" />}
+            element={
+              currentUser
+                ? <Navigate to={location.state?.from || "/dashboard"} replace />
+                : <AuthPage onUsernameChosen={(name) => { pendingUsername.current = name; }} />
+            }
           />
           <Route
             path="/dashboard"
-            element={<ProtectedRoute currentUser={currentUser}><Dashboard user={currentUser} /></ProtectedRoute>}
+            element={<ProtectedRoute currentUser={currentUser}><Dashboard user={currentUser} username={username} /></ProtectedRoute>}
           />
           <Route
             path="/create-capsule"
