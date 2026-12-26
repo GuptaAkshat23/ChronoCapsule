@@ -47,8 +47,10 @@ const AUTH_ERRORS = {
   "auth/popup-closed-by-user": "The Google window was closed. Try again.",
   "auth/cancelled-popup-request": "The Google window was closed. Try again.",
   "auth/popup-blocked": "Your browser blocked the Google window. Allow pop-ups and try again.",
+  "auth/operation-not-allowed": "This sign-in method is turned off in the Firebase console.",
+  "auth/unauthorized-domain": "This website address isn't on the authorized domains list in the Firebase console.",
   "auth/user-mismatch": "That is a different Google account. Choose the one you signed in with.",
 };
 
 export const authErrorMessage = (code) =>
-  AUTH_ERRORS[code] || "Something went wrong. Please try again.";
+  AUTH_ERRORS[code] || `Something went wrong. Please try again.${code ? ` (${code})` : ""}`;
