@@ -71,7 +71,7 @@ beforeEach(() => {
     get: async (path) => snapshot(documents[path]),
     set: (path, data) => { saved[path] = data; },
   }));
-  global.fetch = jest.fn(async () => ({ ok: true }));
+  global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }));
   onSnapshot.mockImplementation((_, next) => { next({ docs: [] }); return () => {}; });
 });
 

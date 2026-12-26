@@ -1,5 +1,7 @@
-const CLOUD_NAME = "dbijv7rqo";
-const UPLOAD_PRESET = "chrono_capsule_uploads";
+import { signUploads } from "./api";
+
+const CLOUD_NAME = "dbijv7rqo"; // the same as in api/_lib/cloudinary.js
+const MAX_FILES = 50; // the same as in api/sign-uploads.js
 // "auto" lets Cloudinary detect the type. The "image" endpoint rejects videos.
 const UPLOAD_URL = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/auto/upload`;
 
@@ -31,10 +33,10 @@ export function getDisplayUrl(url) {
   return url;
 }
 
-async function uploadFile(file) {
+async function uploadFile(file, settings) {
   const body = new FormData();
+  Object.entries(settings).forEach(([name, value]) => body.append(name, value));
   body.append("file", file);
-  body.append("upload_preset", UPLOAD_PRESET);
   const response = await fetch(UPLOAD_URL, { method: "POST", body });
   const data = await response.json();
   if (!response.ok || !data.secure_url) {
@@ -47,7 +49,10 @@ export class UploadError extends Error {}
 
 /** Uploads every file and returns their addresses and Cloudinary ids, or throws an UploadError that names the ones that failed. */
 export async function uploadFiles(files) {
-  const results = await Promise.allSettled(files.map(uploadFile));
+  if (!files.length) return [];
+  if (files.length > MAX_FILES) throw new UploadError(`A capsule can hold up to ${MAX_FILES} files. Remove some and try again.`);
+  const settings = await signUploads(files.length);
+  const results = await Promise.allSettled(files.map((file, i) => uploadFile(file, settings[i])));
   const failed = files.filter((_, i) => results[i].status === "rejected");
   if (failed.length) {
     results.forEach((r) => r.status === "rejected" && console.error("Upload error:", r.reason));

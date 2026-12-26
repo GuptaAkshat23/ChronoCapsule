@@ -111,7 +111,7 @@ Ensure you have the following installed:
    ```
 
 4. **Configure environment variables**
-   Copy `.env.example` to `.env` in the root directory and fill in the keys. The Cloudinary cloud name and upload preset are set in `src/lib/media.js`:
+   Copy `.env.example` to `.env` in the root directory and fill in the keys. The Cloudinary cloud name is set in `src/lib/media.js` and `api/_lib/cloudinary.js`:
    ```env
    REACT_APP_FIREBASE_API_KEY=your_api_key
    REACT_APP_FIREBASE_AUTH_DOMAIN=your_auth_domain
